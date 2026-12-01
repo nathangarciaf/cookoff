@@ -3,5 +3,11 @@
     "CookToken": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
     "CookoffFactory": "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512",
     "deployBlock": 1
+  },
+  "11155111": {
+    "CookToken": "0x45F539b6F6625519E74F1750d06d739e0adE9a50",
+    "ChallengeImplementation": "0x90460fDA6C268f9019021CBDCEd104A36F7CbB59",
+    "CookoffFactory": "0x7f09078CD0e46C9Fc0222daDbb017b7972A4F880",
+    "deployBlock": 12251521
   }
 }
