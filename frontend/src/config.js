@@ -34,6 +34,7 @@ export const TARGET_CHAIN = {
 
 export const FACTORY_ADDRESS = addresses[String(TARGET_CHAIN_ID)]?.CookoffFactory ?? null;
 export const TOKEN_ADDRESS = addresses[String(TARGET_CHAIN_ID)]?.CookToken ?? null;
+export const IMPLEMENTATION_ADDRESS = addresses[String(TARGET_CHAIN_ID)]?.ChallengeImplementation ?? null;
 export const FACTORY_ABI = FactoryArtifact.abi;
 export const CHALLENGE_ABI = ChallengeArtifact.abi;
 export const TOKEN_ABI = TokenArtifact.abi;

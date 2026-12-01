@@ -14,8 +14,13 @@ describe("COOKOFF", function () {
   async function deployFixture() {
     const [owner, alice, bob, carol, dave] = await ethers.getSigners();
     const token = await ethers.deployContract("CookToken");
-    const factory = await ethers.deployContract("CookoffFactory", [await token.getAddress()]);
-    await Promise.all([token.waitForDeployment(), factory.waitForDeployment()]);
+    // Implementação (molde) dos desafios: implantada uma única vez
+    const implementation = await ethers.deployContract("Challenge");
+    const factory = await ethers.deployContract("CookoffFactory", [
+      await token.getAddress(),
+      await implementation.getAddress(),
+    ]);
+    await Promise.all([token.waitForDeployment(), implementation.waitForDeployment(), factory.waitForDeployment()]);
 
     // Dá COOK a alguém e autoriza a fábrica a gastar (o que o frontend faz)
     async function fund(signer, amount = COOK(1000)) {
@@ -23,7 +28,7 @@ describe("COOKOFF", function () {
       await token.connect(signer).approve(await factory.getAddress(), amount);
     }
 
-    return { token, factory, owner, alice, bob, carol, dave, fund };
+    return { token, implementation, factory, owner, alice, bob, carol, dave, fund };
   }
 
   // Fixture com um desafio já criado pela alice
@@ -87,6 +92,67 @@ describe("COOKOFF", function () {
         .withArgs(alice.address);
 
       await expect(token.withdrawEth(owner.address)).to.changeEtherBalances([owner, token], [eth, -eth]);
+    });
+  });
+
+  // ====================================================================
+  describe("Clones (EIP-1167)", function () {
+    it("cada desafio é um proxy mínimo de 45 bytes apontando para a implementação", async function () {
+      const { factory, implementation, challenge } = await loadFixture(challengeFixture);
+      const implAddress = await implementation.getAddress();
+      expect(await factory.challengeImplementation()).to.equal(implAddress);
+
+      const cloneCode = await ethers.provider.getCode(await challenge.getAddress());
+      const implCode = await ethers.provider.getCode(implAddress);
+      expect((cloneCode.length - 2) / 2).to.equal(45); // bytes
+      expect((implCode.length - 2) / 2).to.be.greaterThan(5000);
+      // O endereço da implementação está embutido no bytecode do clone
+      expect(cloneCode.toLowerCase()).to.contain(implAddress.slice(2).toLowerCase());
+      // Formato padrão do EIP-1167
+      expect(cloneCode.toLowerCase()).to.match(/^0x363d3d373d3d3d363d73[0-9a-f]{40}5af43d82803e903d91602b57fd5bf3$/);
+    });
+
+    it("todos os clones compartilham o código, mas cada um tem seu próprio estado", async function () {
+      const { factory, alice, bob, fund } = await loadFixture(deployFixture);
+      await fund(alice, COOK(200));
+      await factory.connect(alice).createChallenge("Desafio A de massas", ONE_DAY, COOK(10));
+      await factory.connect(alice).createChallenge("Desafio B de saladas", ONE_DAY, COOK(20));
+      const [a, b] = await factory.getChallenges();
+      expect(await ethers.provider.getCode(a)).to.equal(await ethers.provider.getCode(b));
+
+      const ca = await ethers.getContractAt("Challenge", a);
+      const cb = await ethers.getContractAt("Challenge", b);
+      await ca.connect(bob).submitRecipe("Lasanha de Berinjela");
+      expect(await ca.name()).to.equal("Desafio A de massas");
+      expect(await cb.name()).to.equal("Desafio B de saladas");
+      expect(await ca.reward()).to.equal(COOK(10));
+      expect(await cb.reward()).to.equal(COOK(20));
+      expect(await ca.recipeCount()).to.equal(1);
+      expect(await cb.recipeCount()).to.equal(0);
+    });
+
+    it("um clone não pode ser inicializado de novo (modifier initializer)", async function () {
+      const { challenge, token, bob } = await loadFixture(challengeFixture);
+      const deadline = (await time.latest()) + ONE_DAY;
+      await expect(
+        challenge.connect(bob).initialize(9, "Desafio Sequestrado", bob.address, deadline, await token.getAddress(), 1)
+      ).to.be.revertedWithCustomError(challenge, "InvalidInitialization");
+      expect(await challenge.creator()).to.not.equal(bob.address);
+    });
+
+    it("a implementação (molde) não pode ser inicializada (_disableInitializers)", async function () {
+      const { implementation, token, bob } = await loadFixture(deployFixture);
+      const deadline = (await time.latest()) + ONE_DAY;
+      await expect(
+        implementation.initialize(0, "Desafio Falso", bob.address, deadline, await token.getAddress(), 1)
+      ).to.be.revertedWithCustomError(implementation, "InvalidInitialization");
+    });
+
+    it("a fábrica exige uma implementação com código", async function () {
+      const { token, alice } = await loadFixture(deployFixture);
+      await expect(
+        ethers.deployContract("CookoffFactory", [await token.getAddress(), alice.address])
+      ).to.be.revertedWith("Implementacao invalida");
     });
   });
 

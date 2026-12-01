@@ -1,0 +1,67 @@
+# Publica o frontend (frontend/dist) no GitHub Pages a cada push na main.
+# Ative uma vez em: Settings → Pages → Build and deployment → Source: "GitHub Actions".
+name: Publicar frontend no GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch: # permite rodar manualmente pela aba Actions
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Conferir se há contratos implantados na Sepolia
+        run: |
+          node -e '
+            const a = require("./src/contracts/addresses.json")["11155111"];
+            if (!a || !a.CookoffFactory || !a.CookToken) {
+              console.error("addresses.json não tem os contratos da Sepolia (11155111). Rode `npm run deploy:sepolia` e faça commit do arquivo.");
+              process.exit(1);
+            }
+            console.log("Sepolia:", a);
+          '
+
+      - run: npm ci
+
+      - name: Build (rede alvo = Sepolia)
+        run: npm run build
+        env:
+          VITE_CHAIN_ID: "11155111"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: frontend/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

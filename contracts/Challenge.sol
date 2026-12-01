@@ -3,6 +3,7 @@ pragma solidity ^0.8.28;
 
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import "@openzeppelin/contracts/proxy/utils/Initializable.sol";
 
 /// @dev Interface mínima da fábrica, usada pelo desafio para avisá-la quando
 ///      for finalizado (o desafio "chama de volta" o contrato que o criou).
@@ -11,11 +12,17 @@ interface ICookoffFactory {
 }
 
 /// @title Challenge — um desafio culinário do COOKOFF
-/// @notice Cada desafio é um contrato criado pela CookoffFactory. Ele guarda a
-///         recompensa (em tokens COOK) proposta pelo criador, recebe receitas,
-///         contabiliza votos e paga a recompensa à receita mais votada quando é
-///         encerrado.
-contract Challenge {
+/// @notice Cada desafio é um CLONE (EIP-1167) deste contrato, criado pela
+///         CookoffFactory. Ele guarda a recompensa (em tokens COOK) proposta pelo
+///         criador, recebe receitas, contabiliza votos e paga a recompensa à
+///         receita mais votada quando é encerrado.
+/// @dev Este contrato é implantado UMA vez e serve de "implementação" (molde).
+///      Os clones são proxies mínimos de 45 bytes que repassam toda chamada via
+///      DELEGATECALL para cá: executam ESTE código, mas com o armazenamento
+///      (storage) do próprio clone. Como o construtor não roda nos clones, os
+///      dados iniciais são gravados por initialize(), protegido pelo modifier
+///      `initializer` para só poder ser chamado uma vez por clone.
+contract Challenge is Initializable {
     using SafeERC20 for IERC20;
 
     // ------------------------------------------------------------------
@@ -55,14 +62,18 @@ contract Challenge {
 
     // ------------------------------------------------------------------
     // Estado
+    //
+    // Sem `immutable`: variáveis immutable ficam gravadas no BYTECODE do
+    // contrato. Com clones, o bytecode executado é o da implementação (igual
+    // para todos), então cada desafio precisa guardar seus dados no storage.
     // ------------------------------------------------------------------
-    address public immutable factory;
-    IERC20 public immutable rewardToken; // CookToken (COOK)
-    address public immutable creator;
-    uint256 public immutable challengeId;
-    uint256 public immutable reward; // em COOK (18 casas decimais)
-    uint256 public immutable createdAt;
-    uint256 public immutable deadline;
+    address public factory;
+    IERC20 public rewardToken; // CookToken (COOK)
+    address public creator;
+    uint256 public challengeId;
+    uint256 public reward; // em COOK (18 casas decimais)
+    uint256 public createdAt;
+    uint256 public deadline;
     string public name;
 
     bool public finalized;
@@ -147,17 +158,26 @@ contract Challenge {
     }
 
     // ------------------------------------------------------------------
-    // Construtor (chamado pela fábrica). Logo após criar o contrato, a fábrica
-    // transfere `_reward` COOK do criador para cá.
+    // Construtor e inicialização
     // ------------------------------------------------------------------
-    constructor(
+
+    /// @dev Roda só na implementação (molde). Trava o initialize() dela para
+    ///      que ninguém "inicialize" o molde e finja que ele é um desafio.
+    constructor() {
+        _disableInitializers();
+    }
+
+    /// @notice Faz o papel do antigo construtor, para cada clone. A fábrica
+    ///         chama logo após clonar, na mesma transação; em seguida transfere
+    ///         `_reward` COOK do criador para cá.
+    function initialize(
         uint256 _challengeId,
-        string memory _name,
+        string calldata _name,
         address _creator,
         uint256 _deadline,
         IERC20 _rewardToken,
         uint256 _reward
-    ) {
+    ) external initializer {
         require(_reward > 0, "Recompensa obrigatoria");
         require(_deadline > block.timestamp, "Prazo invalido");
         factory = msg.sender;

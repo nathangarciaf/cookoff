@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FACTORY_ADDRESS, MAX_VOTES_PER_USER, RECIPE_NAME_MAX, TOKEN_ADDRESS } from "../config";
+import { FACTORY_ADDRESS, IMPLEMENTATION_ADDRESS, MAX_VOTES_PER_USER, RECIPE_NAME_MAX, TOKEN_ADDRESS } from "../config";
 import { useCookoff } from "../context";
 import { explorerUrl, formatCook, getChallenge, getFactory, parseError, sameAddress, toRecipe, toSummary } from "../lib/eth";
 import { useNow } from "../lib/hooks";
@@ -361,8 +361,14 @@ export function ChallengePage({ address }) {
           <section className="card side-card">
             <h3>Contratos</h3>
             <dl className="kv">
-              <dt>Desafio #{summary.id}</dt>
+              <dt>Desafio #{summary.id} (clone EIP-1167)</dt>
               <dd className="mono small">{address}</dd>
+              {IMPLEMENTATION_ADDRESS && (
+                <>
+                  <dt>Implementação (código executado)</dt>
+                  <dd className="mono small">{IMPLEMENTATION_ADDRESS}</dd>
+                </>
+              )}
               <dt>Fábrica</dt>
               <dd className="mono small">{FACTORY_ADDRESS}</dd>
               <dt>Token COOK</dt>

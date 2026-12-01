@@ -3,12 +3,14 @@ pragma solidity ^0.8.28;
 
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import "@openzeppelin/contracts/proxy/Clones.sol";
 import "./Challenge.sol";
 
 /// @title CookoffFactory — contrato principal do COOKOFF
 /// @notice Funciona como Contract Factory: cada chamada a createChallenge()
-///         implanta um novo contrato Challenge e transfere para ele a recompensa
-///         em tokens COOK (CookToken) do criador.
+///         cria um novo desafio como CLONE (EIP-1167) do contrato Challenge de
+///         referência (`challengeImplementation`) e transfere para ele a
+///         recompensa em tokens COOK (CookToken) do criador.
 ///         A fábrica também interage com os desafios criados (finalizeChallenge,
 ///         getChallengeSummary) e recebe deles a notificação de encerramento
 ///         para manter um ranking global de chefs.
@@ -27,6 +29,9 @@ contract CookoffFactory {
     // Estado
     // ------------------------------------------------------------------
     IERC20 public immutable rewardToken; // CookToken (COOK)
+    /// @notice Contrato Challenge implantado uma única vez; todo desafio é um
+    ///         clone que executa o código dele.
+    address public immutable challengeImplementation;
     Challenge[] public challenges;
     mapping(address => uint256) private challengeIdPlusOne; // 0 = não é um desafio desta fábrica
     mapping(address => uint256[]) private challengesByCreator;
@@ -97,8 +102,10 @@ contract CookoffFactory {
         _;
     }
 
-    constructor(IERC20 _rewardToken) {
+    constructor(IERC20 _rewardToken, address _challengeImplementation) {
+        require(_challengeImplementation.code.length > 0, "Implementacao invalida");
         rewardToken = _rewardToken;
+        challengeImplementation = _challengeImplementation;
     }
 
     // ------------------------------------------------------------------
@@ -131,8 +138,14 @@ contract CookoffFactory {
     {
         challengeId = challenges.length;
 
-        Challenge challenge = new Challenge(challengeId, challengeName, msg.sender, deadline, rewardToken, reward);
-        challengeAddress = address(challenge);
+        // 1. Clona a implementação: implanta um proxy mínimo de 45 bytes
+        //    (CREATE) em vez de todo o bytecode do Challenge.
+        challengeAddress = Clones.clone(challengeImplementation);
+        Challenge challenge = Challenge(challengeAddress);
+
+        // 2. Inicializa o clone (substitui o construtor). Aqui dentro,
+        //    msg.sender é a fábrica, e o criador vai como parâmetro.
+        challenge.initialize(challengeId, challengeName, msg.sender, deadline, rewardToken, reward);
 
         challenges.push(challenge);
         challengeIdPlusOne[challengeAddress] = challengeId + 1;

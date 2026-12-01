@@ -27,25 +27,42 @@ Só o criador de um desafio gasta COOK. Enviar receitas e votar é livre (paga-s
 |---|---|
 | dApp com interface para interagir com o contrato | `frontend/` (React + Vite + ethers v6), build estático servível via HTTP |
 | Contratos na Sepolia | `npm run deploy:sepolia` (ver abaixo) |
-| **Modifiers** | `CookoffFactory`: `validChallengeName`, `withReward`, `validDuration`, `canFundReward`, `challengeExists`, `onlyChallenge` · `Challenge`: `onlyCreator`, `onlyOpen`, `notFinalized`, `onlyAfterDeadline`, `recipeExists`, `notOwnRecipe`, `hasVotesLeft`, `notVotedYet`, `validRecipeName`, `hasRoomForRecipes` · `CookToken`: `bonusNotClaimed`, `withEth`, `onlyOwner` |
+| **Modifiers** | `CookoffFactory`: `validChallengeName`, `withReward`, `validDuration`, `canFundReward`, `challengeExists`, `onlyChallenge` · `Challenge`: `initializer`, `onlyCreator`, `onlyOpen`, `notFinalized`, `onlyAfterDeadline`, `recipeExists`, `notOwnRecipe`, `hasVotesLeft`, `notVotedYet`, `validRecipeName`, `hasRoomForRecipes` · `CookToken`: `bonusNotClaimed`, `withEth`, `onlyOwner` |
 | **Eventos** capturados pela interface | Fábrica: `ChallengeCreated`, `ChallengeFinalized` · Desafio: `RecipeSubmitted`, `VoteCast`, `ChallengeFinalized`, `RewardPaid` · Token: `WelcomeBonusClaimed`, `TokensPurchased`, `Transfer`, `EthWithdrawn`. O frontend escuta em tempo real (`frontend/src/lib/events.js` e `App.jsx`) e reage com feed “Ao vivo”, notificações, atualização dos placares e do saldo de COOK, destaque animado da receita votada e confete quando você vence. |
-| **Contract Factory** | `CookoffFactory.createChallenge()` implanta um novo `Challenge` com `new Challenge(...)` e transfere para ele a recompensa em COOK |
+| **Contract Factory** | `CookoffFactory.createChallenge()` cria cada desafio como **clone EIP-1167** (`Clones.clone`, OpenZeppelin) do `Challenge` de referência, chama `initialize()` no clone e transfere para ele a recompensa em COOK |
 | Fábrica **chama** os contratos criados | `finalizeChallenge(id)` → `Challenge.finalize()`; `getChallengeSummary(id)` / `getAllSummaries()` → `Challenge.getSummary()`. E o filho chama de volta `onChallengeFinalized()` para atualizar o ranking (`winsOf`, `earningsOf`). |
-| **Testes unitários** | `test/Cookoff.js` (Hardhat + Mocha/Chai, 34 testes) |
+| **Testes unitários** | `test/Cookoff.js` (Hardhat + Mocha/Chai, 39 testes) |
 
 ## Estrutura
 
 ```
 contracts/
   CookToken.sol          token ERC-20 COOK (bônus de boas-vindas + compra com ETH)
-  CookoffFactory.sol     contrato principal (factory + ranking)
-  Challenge.sol          um desafio: receitas, votos, prêmio em COOK
+  CookoffFactory.sol     contrato principal (factory de clones + ranking)
+  Challenge.sol          implementação de um desafio (receitas, votos, prêmio em COOK);
+                         cada desafio é um clone EIP-1167 deste contrato
 test/Cookoff.js          testes unitários
-scripts/deploy.js        implanta token + fábrica e exporta ABIs/endereços p/ o frontend
+scripts/deploy.js        implanta token + implementação + fábrica e exporta ABIs/endereços p/ o frontend
 scripts/seed.js          dados de exemplo na rede local
 frontend/                dApp (Vite + React + ethers v6)
   src/contracts/         ABIs + addresses.json (gerados pelo deploy)
+.github/workflows/pages.yml  publica o frontend no GitHub Pages a cada push
 ```
+
+## Factory com clones (EIP-1167)
+
+O `Challenge` é implantado **uma única vez** como implementação. Cada desafio criado pela fábrica é um *minimal proxy* de 45 bytes que repassa as chamadas via `DELEGATECALL` para a implementação: executa o código dela, mas com o armazenamento próprio. Como o construtor não roda nos clones, os dados iniciais são gravados por `initialize()` (modifier `initializer`, chamável uma única vez); a implementação tem o `initialize` travado com `_disableInitializers()`.
+
+Gas medido na rede Hardhat:
+
+| Operação | `new Challenge` | Clone | Diferença |
+|---|---:|---:|---:|
+| `createChallenge` | 1.653.293 | 385.354 | **−77%** |
+| Bytecode de cada desafio | 7.174 bytes | 45 bytes | −99% |
+| `submitRecipe` | 165.901 | 170.746 | +3% |
+| `vote` | 120.488 | 125.275 | +4% |
+| `close` (paga o vencedor) | 160.727 | 174.199 | +8% |
+| Deploy único (fábrica + implementação) | 3.108.814 | 3.062.103 | −2% |
 
 ## Rodando localmente
 
@@ -91,17 +108,21 @@ Abra http://localhost:5173. No MetaMask, adicione a rede `http://127.0.0.1:8545`
 3. (Opcional) verifique o código no Etherscan (o script imprime os comandos prontos):
    ```bash
    npx hardhat verify --network sepolia <ENDERECO_DO_TOKEN>
-   npx hardhat verify --network sepolia <ENDERECO_DA_FABRICA> <ENDERECO_DO_TOKEN>
+   npx hardhat verify --network sepolia <ENDERECO_DA_IMPLEMENTACAO>
+   npx hardhat verify --network sepolia <ENDERECO_DA_FABRICA> <ENDERECO_DO_TOKEN> <ENDERECO_DA_IMPLEMENTACAO>
    ```
+   Com a implementação verificada, o Etherscan reconhece os clones como *Minimal Proxy* e permite ler/chamar as funções de cada desafio.
 4. Faça commit do `addresses.json` atualizado.
 
 ## Publicando o frontend
 
-```bash
-npm run frontend:build    # gera frontend/dist (site estático)
-```
+O frontend é um site estático (`npm run frontend:build` gera `frontend/dist`) e não guarda segredos: endereços e ABIs são públicos.
 
-`frontend/dist` pode ser servido por qualquer servidor HTTP — por exemplo, numa máquina do Labgrad: `npx serve frontend/dist -l 8080` ou `cd frontend && npm run preview` — ou publicado em Vercel, Netlify ou GitHub Pages (o build usa caminhos relativos).
+**GitHub Pages (já configurado):** o workflow `.github/workflows/pages.yml` compila com `VITE_CHAIN_ID=11155111` e publica a cada push na `main` que altere `frontend/`. Ative uma vez em *Settings → Pages → Source: GitHub Actions*. O site fica em `https://<usuario>.github.io/cookoff/`. O build falha de propósito se o `addresses.json` não tiver os contratos da Sepolia.
+
+**Vercel (alternativa):** *Add New → Project*, importe o repositório, defina *Root Directory* = `frontend` (o preset Vite é detectado) e a variável `VITE_CHAIN_ID=11155111`.
+
+Também dá para servir `frontend/dist` em qualquer servidor HTTP, por exemplo numa máquina do Labgrad: `npx serve frontend/dist -l 8080`.
 
 Variáveis opcionais do frontend (ver `frontend/.env.example`):
 

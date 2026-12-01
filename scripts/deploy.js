@@ -1,5 +1,5 @@
-// Implanta o CookToken (COOK) e a CookoffFactory, e exporta ABIs + endereços
-// para o frontend.
+// Implanta o CookToken (COOK), a implementação do Challenge (molde dos clones)
+// e a CookoffFactory, e exporta ABIs + endereços para o frontend.
 //
 //   npx hardhat node                     (em outro terminal, para rede local)
 //   npm run deploy:local                 (rede localhost / 31337)
@@ -39,8 +39,16 @@ async function main() {
   const tokenReceipt = await token.deploymentTransaction().wait();
   console.log("CookToken:       ", tokenAddress);
 
-  // 2. Factory, apontando para o token
-  const factory = await ethers.deployContract("CookoffFactory", [tokenAddress]);
+  // 2. Implementação do Challenge: implantada UMA vez; cada desafio será um
+  //    clone (EIP-1167) que executa este código
+  const implementation = await ethers.deployContract("Challenge");
+  await implementation.waitForDeployment();
+  const implementationAddress = await implementation.getAddress();
+  await implementation.deploymentTransaction().wait();
+  console.log("Challenge (impl):", implementationAddress);
+
+  // 3. Factory, apontando para o token e para a implementação
+  const factory = await ethers.deployContract("CookoffFactory", [tokenAddress, implementationAddress]);
   await factory.waitForDeployment();
   const factoryAddress = await factory.getAddress();
   await factory.deploymentTransaction().wait();
@@ -48,13 +56,18 @@ async function main() {
   console.log("Bloco inicial:   ", tokenReceipt.blockNumber);
 
   const { chainId } = await ethers.provider.getNetwork();
-  exportFrontendFiles(Number(chainId), { CookToken: tokenAddress, CookoffFactory: factoryAddress }, tokenReceipt.blockNumber);
+  exportFrontendFiles(
+    Number(chainId),
+    { CookToken: tokenAddress, ChallengeImplementation: implementationAddress, CookoffFactory: factoryAddress },
+    tokenReceipt.blockNumber
+  );
 
   if (network.name === "sepolia") {
     console.log(`\nEtherscan: https://sepolia.etherscan.io/address/${factoryAddress}`);
     console.log("Para verificar o código:");
     console.log(`  npx hardhat verify --network sepolia ${tokenAddress}`);
-    console.log(`  npx hardhat verify --network sepolia ${factoryAddress} ${tokenAddress}`);
+    console.log(`  npx hardhat verify --network sepolia ${implementationAddress}`);
+    console.log(`  npx hardhat verify --network sepolia ${factoryAddress} ${tokenAddress} ${implementationAddress}`);
   }
 }
 
