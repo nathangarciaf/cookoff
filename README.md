@@ -26,7 +26,7 @@ Só o criador de um desafio gasta COOK. Enviar receitas e votar é livre (paga-s
 | Requisito | Onde |
 |---|---|
 | dApp com interface para interagir com o contrato | `frontend/` (React + Vite + ethers v6), build estático servível via HTTP |
-| Contratos na Sepolia | `npm run deploy:sepolia` (ver abaixo) |
+| Contratos na Sepolia | `npm run deploy:sepolia` |
 | **Modifiers** | `CookoffFactory`: `validChallengeName`, `withReward`, `validDuration`, `canFundReward`, `challengeExists`, `onlyChallenge` · `Challenge`: `initializer`, `onlyCreator`, `onlyOpen`, `notFinalized`, `onlyAfterDeadline`, `recipeExists`, `notOwnRecipe`, `hasVotesLeft`, `notVotedYet`, `validRecipeName`, `hasRoomForRecipes` · `CookToken`: `bonusNotClaimed`, `withEth`, `onlyOwner` |
 | **Eventos** capturados pela interface | Fábrica: `ChallengeCreated`, `ChallengeFinalized` · Desafio: `RecipeSubmitted`, `VoteCast`, `ChallengeFinalized`, `RewardPaid` · Token: `WelcomeBonusClaimed`, `TokensPurchased`, `Transfer`, `EthWithdrawn`. O frontend escuta em tempo real (`frontend/src/lib/events.js` e `App.jsx`) e reage com feed “Ao vivo”, notificações, atualização dos placares e do saldo de COOK, destaque animado da receita votada e confete quando você vence. |
 | **Contract Factory** | `CookoffFactory.createChallenge()` cria cada desafio como **clone EIP-1167** (`Clones.clone`, OpenZeppelin) do `Challenge` de referência, chama `initialize()` no clone e transfere para ele a recompensa em COOK |
@@ -85,50 +85,11 @@ Em outro, implante, popule e abra o frontend:
 ```bash
 npm run deploy:local
 npm run seed:local       # opcional: 11 desafios, 41 receitas, 55 votos de exemplo
-npm run frontend
+VITE_CHAIN_ID=31337 npm run frontend
 ```
+
+O `VITE_CHAIN_ID=31337` faz o frontend usar a rede local (sem ele, o app usa os contratos da Sepolia registrados em `addresses.json`).
 
 Abra http://localhost:5173. No MetaMask, adicione a rede `http://127.0.0.1:8545` (chainId 31337, o app oferece adicioná-la) e importe a chave privada de uma das contas exibidas pelo `npx hardhat node`. O seed usa as contas #0–#9; as #10–#19 ficam livres para você testar como usuário novo (e ganhar o bônus ao entrar).
 
 > Toda vez que o `hardhat node` reinicia, a rede volta do zero: rode `deploy:local` (e o seed) de novo e, no MetaMask, use *Configurações → Avançado → Limpar dados da aba de atividades* para resetar o *nonce*.
-
-## Implantando na Sepolia
-
-1. Configure as variáveis do Hardhat (ficam fora do repositório):
-   ```bash
-   npx hardhat vars set INFURA_API_KEY
-   npx hardhat vars set SEPOLIA_PRIVATE_KEY
-   npx hardhat vars set ETHERSCAN_API_KEY      # opcional, para verificar
-   ```
-   Use uma carteira **só de testes** com SepoliaETH de um faucet.
-2. Implante (grava os endereços em `frontend/src/contracts/addresses.json`):
-   ```bash
-   npm run deploy:sepolia
-   ```
-3. (Opcional) verifique o código no Etherscan (o script imprime os comandos prontos):
-   ```bash
-   npx hardhat verify --network sepolia <ENDERECO_DO_TOKEN>
-   npx hardhat verify --network sepolia <ENDERECO_DA_IMPLEMENTACAO>
-   npx hardhat verify --network sepolia <ENDERECO_DA_FABRICA> <ENDERECO_DO_TOKEN> <ENDERECO_DA_IMPLEMENTACAO>
-   ```
-   Com a implementação verificada, o Etherscan reconhece os clones como *Minimal Proxy* e permite ler/chamar as funções de cada desafio.
-4. Faça commit do `addresses.json` atualizado.
-
-## Publicando o frontend
-
-O frontend é um site estático (`npm run frontend:build` gera `frontend/dist`) e não guarda segredos: endereços e ABIs são públicos.
-
-**GitHub Pages (já configurado):** o workflow `.github/workflows/pages.yml` compila com `VITE_CHAIN_ID=11155111` e publica a cada push na `main` que altere `frontend/`. Ative uma vez em *Settings → Pages → Source: GitHub Actions*. O site fica em `https://<usuario>.github.io/cookoff/`. O build falha de propósito se o `addresses.json` não tiver os contratos da Sepolia.
-
-**Vercel (alternativa):** *Add New → Project*, importe o repositório, defina *Root Directory* = `frontend` (o preset Vite é detectado) e a variável `VITE_CHAIN_ID=11155111`.
-
-Também dá para servir `frontend/dist` em qualquer servidor HTTP, por exemplo numa máquina do Labgrad: `npx serve frontend/dist -l 8080`.
-
-Variáveis opcionais do frontend (ver `frontend/.env.example`):
-
-- `VITE_CHAIN_ID` — `11155111` (Sepolia) ou `31337` (local). Padrão: Sepolia, se houver endereço implantado lá; senão, local.
-- `VITE_RPC_URL` — RPC usado para leitura e escuta de eventos. Padrão Sepolia: `https://ethereum-sepolia-rpc.publicnode.com`.
-
-As variáveis precisam estar na mesma linha do comando (`VITE_CHAIN_ID=31337 npm run frontend`) ou num arquivo `frontend/.env`.
-
-A leitura dos desafios e a captura de eventos funcionam mesmo sem carteira conectada; a carteira só é necessária para assinar transações.
